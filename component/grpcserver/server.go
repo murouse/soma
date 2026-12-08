@@ -13,6 +13,8 @@ import (
 	mwprotovalidate "github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/protovalidate"
 	"github.com/murouse/golgi/attr"
 	"github.com/murouse/soma/accessor/middleware/grpcinterceptor"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc/filters"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -86,7 +88,18 @@ func (s *Server) serverOptions() ([]grpc.ServerOption, error) {
 
 	interceptors := grpcinterceptor.NewManager(s.logger)
 
-	return append([]grpc.ServerOption{
+	var options []grpc.ServerOption
+	if s.cfg.MeterProvider != nil {
+		// Stats handler видит RPC целиком, снаружи всех интерцепторов: коды recovery, авторизации и
+		// лимитов попадают в метрики. Запросы через grpc-gateway и Connect-шлюз приходят сюда же,
+		// поэтому это единая точка учета RPC. Health-проверки не считаем.
+		options = append(options, grpc.StatsHandler(otelgrpc.NewServerHandler(
+			otelgrpc.WithMeterProvider(s.cfg.MeterProvider),
+			otelgrpc.WithFilter(filters.Not(filters.HealthCheck())),
+		)))
+	}
+
+	return append(append(options,
 		grpc.ChainUnaryInterceptor(
 			interceptors.LoggingAttrsUnaryInterceptor(),
 			interceptors.LoggingUnaryInterceptor(),
@@ -100,7 +113,7 @@ func (s *Server) serverOptions() ([]grpc.ServerOption, error) {
 			interceptors.RecoveryStreamInterceptor(),
 			mwprotovalidate.StreamServerInterceptor(validator),
 		),
-	}, s.cfg.ServerOptions...), nil
+	), s.cfg.ServerOptions...), nil
 }
 
 // GetServiceInfo возвращает зарегистрированные сервисы. Доступно после Prepare.

@@ -6,6 +6,13 @@
 
 ### Добавлено
 
+- **Метрики** `metrics` (`soma.WithMetrics`, порт 1484, `/metrics`): `MeterProvider` OpenTelemetry с экспортером
+  Prometheus и коллекторами Go runtime и процесса; провайдер ставится глобальным (`otel.SetMeterProvider`).
+  gRPC-сервер (`otelgrpc` stats handler), HTTP-серверы и шлюзы (`otelhttp`) и планировщик (`gocron` monitor:
+  `soma.scheduler.job.runs`, `soma.scheduler.job.duration`) получают его автоматически; health-проверки не считаются.
+- `metrics`: `WithHost`, `WithPort`, `WithPath`, `WithShutdownTimeout`, `WithProviderOptions`, `WithExporterOptions`,
+  `WithLogger`; `WithMeterProvider` у `grpcserver`, `httpserver`, `scheduler`.
+
 - **Connect-шлюз** `grpcconnect` (`soma.WithGRPCConnect`, порт 1481): принимает Connect, gRPC-Web
   и gRPC (https://connectrpc.com) и проксирует запросы в gRPC-сервер. Работает рядом с grpc-gateway
   и не требует кодогенерации: методы берутся из дескрипторов зарегистрированных сервисов

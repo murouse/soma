@@ -29,6 +29,15 @@ func New(cfg *Config) (*Scheduler, error) {
 	// Встроенный логгер — первым, чтобы пользовательский gocron.WithLogger мог его заменить.
 	options := append([]gocron.SchedulerOption{gocron.WithLogger(logger)}, cfg.SchedulerOptions...)
 	options = append(options, gocron.WithGlobalJobOptions(globalJobOptions...))
+	if cfg.MeterProvider != nil {
+		monitor, err := newMonitor(cfg.MeterProvider)
+		if err != nil {
+			return nil, fmt.Errorf("new monitor: %w", err)
+		}
+		// Оба интерфейса: счетчик получает и пропуски (skip, singleton_rescheduled) — их gocron
+		// сообщает только Monitor, а длительность со статусом — только MonitorStatus.
+		options = append(options, gocron.WithMonitor(monitor), gocron.WithMonitorStatus(monitor))
+	}
 
 	s, err := gocron.NewScheduler(options...)
 	if err != nil {

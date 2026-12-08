@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/go-co-op/gocron/v2"
+	"go.opentelemetry.io/otel/metric"
 )
 
 type Config struct {
@@ -13,6 +14,9 @@ type Config struct {
 	GlobalJobOptions  []gocron.JobOption
 	LoggingJobEnabled bool         // логировать старт, завершение и ошибки задач
 	Logger            *slog.Logger // nil — slog.Default()
+	// MeterProvider — метрики задач (soma.scheduler.job.*); nil — без них.
+	// Точка входа подставляет провайдер из soma.WithMetrics.
+	MeterProvider metric.MeterProvider
 }
 
 type Job struct {
@@ -66,6 +70,15 @@ func WithGlobalJobOptions(opts ...gocron.JobOption) Option {
 func WithLoggingJobEnabled(enabled bool) Option {
 	return func(config *Config) error {
 		config.LoggingJobEnabled = enabled
+		return nil
+	}
+}
+
+// WithMeterProvider включает метрики задач. Через soma.WithMetrics задавать не нужно — точка входа
+// подставит провайдер сама.
+func WithMeterProvider(provider metric.MeterProvider) Option {
+	return func(config *Config) error {
+		config.MeterProvider = provider
 		return nil
 	}
 }

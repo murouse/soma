@@ -17,6 +17,7 @@
 - [Свои процессы](#свои-процессы)
 - [gRPC-сервисы и gateway](#grpc-сервисы-и-gateway)
 - [Логирование](#логирование)
+- [Метрики](#метрики)
 - [Безопасность по умолчанию](#безопасность-по-умолчанию)
 - [Kubernetes](#kubernetes)
 - [Разработка](#разработка)
@@ -28,7 +29,7 @@
 * **Готовность к Kubernetes**: health-проверки, снятие с балансировки перед остановкой, ограниченное время остановки.
 * **Модульность**: gRPC-сервер, HTTP-шлюз (grpc-gateway), Connect-шлюз, HTTP-серверы, планировщик задач и pprof — каждый включается своей опцией.
 * **Безопасные значения по умолчанию**: CORS, reflection и swagger выключены, профайлер доступен только локально, у HTTP-серверов есть таймауты.
-* **Наблюдаемость из коробки**: логирование запросов, recovery от паник и валидация (protovalidate) для HTTP и gRPC, включая стримы.
+* **Наблюдаемость из коробки**: логирование запросов, recovery от паник и валидация (protovalidate) для HTTP и gRPC, включая стримы; метрики OpenTelemetry в формате Prometheus одной опцией.
 * **Type-safe**: Полная поддержка типизации благодаря Go.
 
 ## Установка
@@ -84,6 +85,7 @@ import (
 	"github.com/murouse/soma/component/grpcgateway"
 	"github.com/murouse/soma/component/grpcserver"
 	"github.com/murouse/soma/component/httpserver"
+	"github.com/murouse/soma/component/metrics"
 	"github.com/murouse/soma/component/profiler"
 	"github.com/murouse/soma/component/scheduler"
 	"google.golang.org/grpc"
@@ -250,6 +252,14 @@ func main() {
 			grpcconnect.WithLogger(logger),
 		),
 
+		// Метрики OpenTelemetry в формате Prometheus
+		soma.WithMetrics(
+			metrics.WithPort(1484),
+			metrics.WithPath("/metrics"),
+			metrics.WithShutdownTimeout(time.Second),
+			metrics.WithLogger(logger),
+		),
+
 		// Профайлер pprof
 		soma.WithProfiler(
 			profiler.WithHost("127.0.0.1"),
@@ -362,6 +372,7 @@ HTTP-серверы (в порядке `WithHTTPServer`). Prepare идет в э
 | `WithGRPCServer(...grpcserver.Option)` | выключен | gRPC-сервер. |
 | `WithGRPCGateway(...grpcgateway.Option)` | выключен | HTTP-шлюз. Требует `WithGRPCServer`, иначе `ErrGatewayRequiresGRPCServer`. |
 | `WithGRPCConnect(...grpcconnect.Option)` | выключен | Connect-шлюз. Требует `WithGRPCServer`, иначе `ErrConnectRequiresGRPCServer`. |
+| `WithMetrics(...metrics.Option)` | выключены | Метрики OpenTelemetry на отдельном порту в формате Prometheus. Процесс метрик готовится первым и останавливается последним. См. [Метрики](#метрики). |
 | `WithProfiler(...profiler.Option)` | выключен | Профайлер pprof. |
 | `WithHTTPServer(http.Handler, int, ...httpserver.Option)` | — | HTTP-сервер с хендлером и портом. Можно добавить несколько. |
 
@@ -453,6 +464,18 @@ HTTP-сервер шлюза использует значения по умол
 `profile`, `trace`, `symbol`, `cmdline`. Профили `block` и `mutex` пусты, пока не включены
 `runtime.SetBlockProfileRate` и `runtime.SetMutexProfileFraction`.
 
+### Метрики (`metrics`)
+
+| Опция | По умолчанию | Описание |
+|-------|--------------|----------|
+| `WithHost(string)` | `""` (все интерфейсы) | Интерфейс: сборщик ходит из соседнего контейнера. Наружу порт не публикуйте. |
+| `WithPort(int)` | 1484 | Порт. |
+| `WithPath(string)` | `/metrics` | HTTP-путь. |
+| `WithShutdownTimeout(time.Duration)` | 1 с | Ожидание активных запросов при остановке. |
+| `WithProviderOptions(...sdkmetric.Option)` | — | Опции `MeterProvider`: ресурс (`service.name`), views (свои границы гистограмм). |
+| `WithExporterOptions(...otelprom.Option)` | — | Опции экспортера Prometheus, например `otelprom.WithNamespace`. |
+| `WithLogger(*slog.Logger)` | наследуется | Логгер сервера метрик. |
+
 ### Планировщик (`scheduler`)
 
 | Опция | По умолчанию | Описание |
@@ -529,10 +552,35 @@ type Service interface {
   `golgi.WithAttrs` и попадают во все логи хендлера, если логгер построен через `golgi`.
 - Паники перехватываются: в лог пишутся значение паники и стек, клиент получает 500 или `codes.Internal`.
 
+## Метрики
+
+`soma.WithMetrics()` собирает `MeterProvider` OpenTelemetry и отдает метрики в формате Prometheus на
+`:1484/metrics` для сборщика (Prometheus, VictoriaMetrics). Компоненты получают провайдер сами, у каждого
+можно задать свой опцией `WithMeterProvider`; провайдер становится и глобальным (`otel.SetMeterProvider`),
+так что библиотеки (`otelpgx`, `redisotel`) и бизнес-метрики приложения берут его через `otel.Meter(...)` —
+даже созданные до `soma.Run`.
+
+Имена — по семантическим соглашениям OpenTelemetry, в Prometheus точки становятся `_`, добавляются единица
+и `_total`:
+
+| Компонент | Метрики | Метки |
+|-----------|---------|-------|
+| gRPC-сервер (`otelgrpc`) | `rpc_server_call_duration_seconds` (гистограмма: RPS, p50/p95/p99) | `rpc_method` (`pkg.Service/Method`), `rpc_status_code` (`OK`, `NOT_FOUND`, …) |
+| HTTP-серверы и шлюзы (`otelhttp`) | `http_server_request_duration_seconds`, размеры тел | `server` (имя компонента: `grpc-gateway`, `grpc-connect`, …), `http_request_method`, `http_response_status_code` |
+| Планировщик | `soma_scheduler_job_runs_total`, `soma_scheduler_job_duration_seconds` | `job_name`, `status` |
+| Процесс | `go_*`, `process_*` (коллекторы Prometheus) | — |
+
+- Запросы через grpc-gateway и Connect-шлюз приходят в gRPC-сервер, поэтому `rpc_*` — единый учет RPC
+  с любого входа, а `http_*` шлюзов — только HTTP-уровень (накладные расходы, обработчики мимо RPC).
+- Метрики пишутся снаружи всех интерцепторов и middleware: коды recovery, авторизации и лимитов в них есть.
+- Health-проверки (`/healthz`, `/readyz`, `grpc.health.v1.Health`) не считаются.
+- Префикс ко всем именам — `metrics.WithExporterOptions(otelprom.WithNamespace("app"))`.
+
 ## Безопасность по умолчанию
 
 - CORS, gRPC reflection и swagger выключены; включаются опциями `With...Enabled(bool)`.
 - Профайлер включается только `soma.WithProfiler` и слушает `127.0.0.1`.
+- Метрики включаются только `soma.WithMetrics` и слушают отдельный порт: не публикуйте его наружу.
 - `net/http/pprof` при импорте регистрирует `/debug/pprof` в `http.DefaultServeMux`, поэтому
   HTTP-серверы soma отказываются его обслуживать. В собственном коде тоже не отдавайте
   `DefaultServeMux` наружу.

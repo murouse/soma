@@ -9,10 +9,13 @@ import (
 	"net/http"
 	"time"
 
+	"go.opentelemetry.io/otel/metric"
+
 	"github.com/murouse/soma/component/grpcconnect"
 	"github.com/murouse/soma/component/grpcgateway"
 	"github.com/murouse/soma/component/grpcserver"
 	"github.com/murouse/soma/component/httpserver"
+	"github.com/murouse/soma/component/metrics"
 	"github.com/murouse/soma/component/profiler"
 	"github.com/murouse/soma/component/scheduler"
 )
@@ -23,6 +26,7 @@ type EntrypointConfig struct {
 	grpcGateway     *grpcgateway.Config
 	grpcConnect     *grpcconnect.Config
 	profiler        *profiler.Config
+	metrics         *metrics.Config
 	httpServers     []*httpserver.Config
 	customProcesses []Process // процессы, добавляемые пользователем через WithProcesses
 	prepareTimeout  time.Duration
@@ -82,8 +86,33 @@ func (c *EntrypointConfig) inheritLogger() {
 	if c.profiler != nil {
 		c.profiler.Logger = cmp.Or(c.profiler.Logger, c.logger)
 	}
+	if c.metrics != nil {
+		c.metrics.Logger = cmp.Or(c.metrics.Logger, c.logger)
+	}
 	for _, httpServer := range c.httpServers {
 		httpServer.Logger = cmp.Or(httpServer.Logger, c.logger)
+	}
+}
+
+// inheritMeterProvider передает провайдер метрик компонентам, у которых нет собственного.
+// Профайлер и сам сервер метрик не инструментируются.
+func (c *EntrypointConfig) inheritMeterProvider(provider metric.MeterProvider) {
+	if c.scheduler != nil && c.scheduler.MeterProvider == nil {
+		c.scheduler.MeterProvider = provider
+	}
+	if c.grpcServer != nil && c.grpcServer.MeterProvider == nil {
+		c.grpcServer.MeterProvider = provider
+	}
+	if c.grpcGateway != nil && c.grpcGateway.MeterProvider == nil {
+		c.grpcGateway.MeterProvider = provider
+	}
+	if c.grpcConnect != nil && c.grpcConnect.MeterProvider == nil {
+		c.grpcConnect.MeterProvider = provider
+	}
+	for _, httpServer := range c.httpServers {
+		if httpServer.MeterProvider == nil {
+			httpServer.MeterProvider = provider
+		}
 	}
 }
 
@@ -221,6 +250,21 @@ func WithHTTPServer(handler http.Handler, port int, opts ...httpserver.Option) E
 			return fmt.Errorf("http server: %w", err)
 		}
 		c.httpServers = append(c.httpServers, cfg)
+		return nil
+	}
+}
+
+// WithMetrics включает метрики OpenTelemetry с отдачей в формате Prometheus на отдельном порту
+// (по умолчанию :1484/metrics). gRPC-сервер, шлюзы, HTTP-серверы и планировщик получают провайдер
+// автоматически; он же становится глобальным (otel.SetMeterProvider) — библиотеки (pgx, redis) и
+// бизнес-метрики приложения берут его через otel.Meter(...).
+func WithMetrics(opts ...metrics.Option) EntrypointOption {
+	return func(c *EntrypointConfig) error {
+		cfg, err := metrics.DefaultWith(opts...)
+		if err != nil {
+			return fmt.Errorf("metrics: %w", err)
+		}
+		c.metrics = cfg
 		return nil
 	}
 }

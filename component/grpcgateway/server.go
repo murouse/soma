@@ -84,6 +84,7 @@ func (s *Server) prepare(ctx context.Context) error {
 		httpserver.WithName(s.Name()),
 		httpserver.WithLogger(s.cfg.Logger),
 		httpserver.WithShutdownTimeout(s.cfg.ShutdownTimeout),
+		httpserver.WithMeterProvider(s.cfg.MeterProvider),
 	)
 	if err != nil {
 		return fmt.Errorf("new http server: %w", err)

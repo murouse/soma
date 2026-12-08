@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2/connecthttp"
+	"go.opentelemetry.io/otel/metric"
 )
 
 type Config struct {
@@ -15,6 +16,8 @@ type Config struct {
 	HandlerOptions  []connecthttp.Option // опции connecthttp.Mount: кодеки, сжатие, лимиты
 	TLSConfig       *tls.Config          // TLS к gRPC-серверу; nil — h2c без шифрования
 	Logger          *slog.Logger         // nil — slog.Default()
+	// MeterProvider — метрики HTTP-запросов шлюза; nil — без них. Подставляет точка входа из soma.WithMetrics.
+	MeterProvider metric.MeterProvider
 }
 
 func (c *Config) Apply(opts ...Option) error {

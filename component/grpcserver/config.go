@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/grpc"
 )
 
@@ -16,6 +17,9 @@ type Config struct {
 	ServerOptions       []grpc.ServerOption // применяются после встроенных; их интерцепторы выполняются внутри встроенных
 	UnaryTimeout        time.Duration       // дедлайн по умолчанию для запросов без клиентского дедлайна; 0 — без него
 	Logger              *slog.Logger        // nil — slog.Default()
+	// MeterProvider — метрики RPC (otelgrpc: rpc.server.call.duration и др.); nil — без них.
+	// Точка входа подставляет провайдер из soma.WithMetrics.
+	MeterProvider metric.MeterProvider
 }
 
 func (c *Config) Apply(opts ...Option) error {
@@ -77,6 +81,15 @@ func WithUnaryTimeout(timeout time.Duration) Option {
 func WithLogger(logger *slog.Logger) Option {
 	return func(config *Config) error {
 		config.Logger = logger
+		return nil
+	}
+}
+
+// WithMeterProvider включает метрики RPC. Через soma.WithMetrics задавать не нужно — точка входа
+// подставит провайдер сама.
+func WithMeterProvider(provider metric.MeterProvider) Option {
+	return func(config *Config) error {
+		config.MeterProvider = provider
 		return nil
 	}
 }

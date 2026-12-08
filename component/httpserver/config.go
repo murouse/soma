@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"go.opentelemetry.io/otel/metric"
 )
 
 var (
@@ -32,6 +34,9 @@ type Config struct {
 	ShutdownTimeout time.Duration                          // 0 — ограничение только контекстом Shutdown
 	Middlewares     []func(next http.Handler) http.Handler // выполняются внутри встроенных (логирование, recovery)
 	Logger          *slog.Logger                           // nil — slog.Default()
+	// MeterProvider — метрики запросов (otelhttp: http.server.request.duration и др.); nil — без них.
+	// Точка входа подставляет провайдер из soma.WithMetrics.
+	MeterProvider metric.MeterProvider
 }
 
 func (c *Config) Apply(opts ...Option) error {
@@ -130,6 +135,15 @@ func WithMiddlewares(middlewares ...func(next http.Handler) http.Handler) Option
 func WithLogger(logger *slog.Logger) Option {
 	return func(c *Config) error {
 		c.Logger = logger
+		return nil
+	}
+}
+
+// WithMeterProvider включает метрики запросов. Через soma.WithMetrics задавать не нужно — точка входа
+// подставит провайдер сама.
+func WithMeterProvider(provider metric.MeterProvider) Option {
+	return func(c *Config) error {
+		c.MeterProvider = provider
 		return nil
 	}
 }

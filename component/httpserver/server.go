@@ -13,6 +13,8 @@ import (
 
 	"github.com/murouse/golgi/attr"
 	"github.com/murouse/soma/accessor/middleware/httpmiddleware"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 type Server struct {
@@ -33,6 +35,25 @@ func New(cfg *Config) *Server {
 	// Встроенные middleware снаружи пользовательских: их паники и статусы тоже попадают в лог.
 	mw := httpmiddleware.NewManager(logger)
 	handler = mw.LoggingAttrsMiddleware(mw.LoggingMiddleware(mw.RecoveryMiddleware(handler)))
+
+	// Метрики — снаружи всего: 500 после паники тоже попадает в счетчики. Health-проверки, как и в
+	// логах, не считаем: их частота задается балансировщиком, а не нагрузкой.
+	if cfg.MeterProvider != nil {
+		// Метка server — имя компонента (grpc-gateway, grpc-connect, …): иначе их запросы не различить
+		inner, server := handler, attribute.String("server", cfg.Name)
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if labeler, ok := otelhttp.LabelerFromContext(r.Context()); ok {
+				labeler.Add(server)
+			}
+			inner.ServeHTTP(w, r)
+		})
+		handler = otelhttp.NewHandler(handler, cfg.Name,
+			otelhttp.WithMeterProvider(cfg.MeterProvider),
+			otelhttp.WithFilter(func(r *http.Request) bool {
+				return r.URL.Path != "/healthz" && r.URL.Path != "/readyz"
+			}),
+		)
+	}
 
 	return &Server{
 		cfg:    cfg,

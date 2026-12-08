@@ -60,6 +60,12 @@ func TestNewEntrypoint(t *testing.T) {
 			wantErr:   nil,
 		},
 		{
+			name:      "metrics go before everything",
+			opts:      []EntrypointOption{WithProcesses(mockProcess), WithMetrics()},
+			wantNames: []string{"metrics", "*mock.MockProcess"},
+			wantErr:   nil,
+		},
+		{
 			name: "all components",
 			opts: []EntrypointOption{
 				WithHTTPServer(http.NotFoundHandler(), 8080),

@@ -19,8 +19,10 @@ import (
 	"github.com/murouse/soma/component/grpcgateway"
 	"github.com/murouse/soma/component/grpcserver"
 	"github.com/murouse/soma/component/httpserver"
+	"github.com/murouse/soma/component/metrics"
 	"github.com/murouse/soma/component/profiler"
 	"github.com/murouse/soma/component/scheduler"
+	"go.opentelemetry.io/otel"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -79,7 +81,21 @@ func NewEntrypoint(opts ...EntrypointOption) (*Entrypoint, error) {
 	cfg.inheritLogger()
 	logger := cmp.Or(cfg.logger, slog.Default())
 
-	processes := slices.Clone(cfg.customProcesses)
+	var processes []Process
+
+	// Метрики — первым процессом: Prepare до остальных, а Shutdown (LIFO) — последним,
+	// чтобы сборщик видел и остановку.
+	if cfg.metrics != nil {
+		metricsServer, err := metrics.New(cfg.metrics)
+		if err != nil {
+			return nil, fmt.Errorf("metrics new: %w", err)
+		}
+		otel.SetMeterProvider(metricsServer.MeterProvider())
+		cfg.inheritMeterProvider(metricsServer.MeterProvider())
+		processes = append(processes, metricsServer)
+	}
+
+	processes = append(processes, cfg.customProcesses...)
 
 	if cfg.scheduler != nil {
 		sch, err := scheduler.New(cfg.scheduler)
