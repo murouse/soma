@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/murouse/soma/component/grpcconnect"
 	"github.com/murouse/soma/component/grpcgateway"
@@ -18,6 +19,7 @@ import (
 	"github.com/murouse/soma/component/metrics"
 	"github.com/murouse/soma/component/profiler"
 	"github.com/murouse/soma/component/scheduler"
+	"github.com/murouse/soma/component/tracing"
 )
 
 type EntrypointConfig struct {
@@ -27,6 +29,7 @@ type EntrypointConfig struct {
 	grpcConnect     *grpcconnect.Config
 	profiler        *profiler.Config
 	metrics         *metrics.Config
+	tracing         *tracing.Config
 	httpServers     []*httpserver.Config
 	customProcesses []Process // процессы, добавляемые пользователем через WithProcesses
 	prepareTimeout  time.Duration
@@ -89,6 +92,9 @@ func (c *EntrypointConfig) inheritLogger() {
 	if c.metrics != nil {
 		c.metrics.Logger = cmp.Or(c.metrics.Logger, c.logger)
 	}
+	if c.tracing != nil {
+		c.tracing.Logger = cmp.Or(c.tracing.Logger, c.logger)
+	}
 	for _, httpServer := range c.httpServers {
 		httpServer.Logger = cmp.Or(httpServer.Logger, c.logger)
 	}
@@ -112,6 +118,25 @@ func (c *EntrypointConfig) inheritMeterProvider(provider metric.MeterProvider) {
 	for _, httpServer := range c.httpServers {
 		if httpServer.MeterProvider == nil {
 			httpServer.MeterProvider = provider
+		}
+	}
+}
+
+// inheritTracerProvider передает провайдер трейсов компонентам, у которых нет собственного.
+// Планировщик спанов не пишет: задача — не запрос, ее запросы в базы без корня не записываются (см. tracing).
+func (c *EntrypointConfig) inheritTracerProvider(provider trace.TracerProvider) {
+	if c.grpcServer != nil && c.grpcServer.TracerProvider == nil {
+		c.grpcServer.TracerProvider = provider
+	}
+	if c.grpcGateway != nil && c.grpcGateway.TracerProvider == nil {
+		c.grpcGateway.TracerProvider = provider
+	}
+	if c.grpcConnect != nil && c.grpcConnect.TracerProvider == nil {
+		c.grpcConnect.TracerProvider = provider
+	}
+	for _, httpServer := range c.httpServers {
+		if httpServer.TracerProvider == nil {
+			httpServer.TracerProvider = provider
 		}
 	}
 }
@@ -265,6 +290,21 @@ func WithMetrics(opts ...metrics.Option) EntrypointOption {
 			return fmt.Errorf("metrics: %w", err)
 		}
 		c.metrics = cfg
+		return nil
+	}
+}
+
+// WithTracing включает трейсы OpenTelemetry с отправкой по OTLP/gRPC (по умолчанию localhost:4317 или
+// OTEL_EXPORTER_OTLP_ENDPOINT). gRPC-сервер, шлюзы и HTTP-серверы получают провайдер автоматически, шлюзы
+// передают контекст трейса в gRPC-сервер; провайдер и пропагатор W3C (traceparent) становятся глобальными —
+// библиотеки (otelpgx, redisotel, otelhttp у клиентов) пишут спаны в тот же трейс.
+func WithTracing(opts ...tracing.Option) EntrypointOption {
+	return func(c *EntrypointConfig) error {
+		cfg, err := tracing.DefaultWith(opts...)
+		if err != nil {
+			return fmt.Errorf("tracing: %w", err)
+		}
+		c.tracing = cfg
 		return nil
 	}
 }

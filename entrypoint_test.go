@@ -60,6 +60,12 @@ func TestNewEntrypoint(t *testing.T) {
 			wantErr:   nil,
 		},
 		{
+			name:      "tracing goes first, then metrics",
+			opts:      []EntrypointOption{WithProcesses(mockProcess), WithMetrics(), WithTracing()},
+			wantNames: []string{"tracing", "metrics", "*mock.MockProcess"},
+			wantErr:   nil,
+		},
+		{
 			name:      "metrics go before everything",
 			opts:      []EntrypointOption{WithProcesses(mockProcess), WithMetrics()},
 			wantNames: []string{"metrics", "*mock.MockProcess"},

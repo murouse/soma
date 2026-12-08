@@ -8,6 +8,7 @@ import (
 
 	"connectrpc.com/connect/v2/connecthttp"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type Config struct {
@@ -18,6 +19,9 @@ type Config struct {
 	Logger          *slog.Logger         // nil — slog.Default()
 	// MeterProvider — метрики HTTP-запросов шлюза; nil — без них. Подставляет точка входа из soma.WithMetrics.
 	MeterProvider metric.MeterProvider
+	// TracerProvider — спаны HTTP-запросов и вызова gRPC-сервера (контекст трейса уходит в заголовки);
+	// nil — без них. Подставляет точка входа из soma.WithTracing.
+	TracerProvider trace.TracerProvider
 }
 
 func (c *Config) Apply(opts ...Option) error {

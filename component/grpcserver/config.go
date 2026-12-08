@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 )
 
@@ -20,6 +21,9 @@ type Config struct {
 	// MeterProvider — метрики RPC (otelgrpc: rpc.server.call.duration и др.); nil — без них.
 	// Точка входа подставляет провайдер из soma.WithMetrics.
 	MeterProvider metric.MeterProvider
+	// TracerProvider — серверные спаны RPC (контекст трейса — из metadata клиента); nil — без них.
+	// Точка входа подставляет провайдер из soma.WithTracing.
+	TracerProvider trace.TracerProvider
 }
 
 func (c *Config) Apply(opts ...Option) error {
@@ -90,6 +94,15 @@ func WithLogger(logger *slog.Logger) Option {
 func WithMeterProvider(provider metric.MeterProvider) Option {
 	return func(config *Config) error {
 		config.MeterProvider = provider
+		return nil
+	}
+}
+
+// WithTracerProvider включает трейсы RPC. Через soma.WithTracing задавать не нужно — точка входа
+// подставит провайдер сама.
+func WithTracerProvider(provider trace.TracerProvider) Option {
+	return func(config *Config) error {
+		config.TracerProvider = provider
 		return nil
 	}
 }

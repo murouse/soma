@@ -10,6 +10,12 @@
   Prometheus и коллекторами Go runtime и процесса; провайдер ставится глобальным (`otel.SetMeterProvider`).
   gRPC-сервер (`otelgrpc` stats handler), HTTP-серверы и шлюзы (`otelhttp`) и планировщик (`gocron` monitor:
   `soma.scheduler.job.runs`, `soma.scheduler.job.duration`) получают его автоматически; health-проверки не считаются.
+- **Трейсы** `tracing` (`soma.WithTracing`): `TracerProvider` OpenTelemetry с отправкой по OTLP/gRPC, глобальные
+  провайдер и пропагатор W3C. gRPC-сервер, HTTP-серверы и шлюзы пишут спаны; grpc-gateway (`otelgrpc` на клиенте) и
+  Connect-шлюз (`otelhttp.NewTransport`) передают контекст в gRPC-сервер — запрос через шлюз одним трейсом. Сэмплер —
+  доля у корня, клиентские спаны без родителя (фоновые задачи) не пишутся. `trace_id` — в логах запроса.
+- `tracing`: `WithServiceName`, `WithResourceAttributes`, `WithSampleRatio`, `WithExporterOptions`, `WithProviderOptions`,
+  `WithLogger`; `WithTracerProvider` у `grpcserver`, `httpserver`; поля `TracerProvider` у `grpcgateway`, `grpcconnect`.
 - `metrics`: `WithHost`, `WithPort`, `WithPath`, `WithShutdownTimeout`, `WithProviderOptions`, `WithExporterOptions`,
   `WithLogger`; `WithMeterProvider` у `grpcserver`, `httpserver`, `scheduler`.
 

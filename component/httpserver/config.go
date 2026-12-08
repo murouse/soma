@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 )
 
 var (
@@ -37,6 +38,9 @@ type Config struct {
 	// MeterProvider — метрики запросов (otelhttp: http.server.request.duration и др.); nil — без них.
 	// Точка входа подставляет провайдер из soma.WithMetrics.
 	MeterProvider metric.MeterProvider
+	// TracerProvider — серверные спаны запросов (контекст трейса — из заголовка traceparent); nil — без них.
+	// Точка входа подставляет провайдер из soma.WithTracing.
+	TracerProvider trace.TracerProvider
 }
 
 func (c *Config) Apply(opts ...Option) error {
@@ -144,6 +148,15 @@ func WithLogger(logger *slog.Logger) Option {
 func WithMeterProvider(provider metric.MeterProvider) Option {
 	return func(c *Config) error {
 		c.MeterProvider = provider
+		return nil
+	}
+}
+
+// WithTracerProvider включает трейсы запросов. Через soma.WithTracing задавать не нужно — точка входа
+// подставит провайдер сама.
+func WithTracerProvider(provider trace.TracerProvider) Option {
+	return func(c *Config) error {
+		c.TracerProvider = provider
 		return nil
 	}
 }

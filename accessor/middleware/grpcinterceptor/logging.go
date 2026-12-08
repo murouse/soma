@@ -89,7 +89,7 @@ func (m *Manager) withLoggingAttrs(ctx context.Context, fullMethod string) conte
 		}
 	}
 
-	return golgi.WithAttrs(ctx, slog.GroupAttrs(attrGRPCGroupKey, attrs...))
+	return golgi.WithAttrs(ctx, append(middleware.TraceAttrs(ctx), slog.GroupAttrs(attrGRPCGroupKey, attrs...))...)
 }
 
 // logResult пишет финальный лог запроса с кодом ответа.

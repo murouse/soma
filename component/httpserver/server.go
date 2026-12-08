@@ -15,6 +15,10 @@ import (
 	"github.com/murouse/soma/accessor/middleware/httpmiddleware"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+	metricnoop "go.opentelemetry.io/otel/metric/noop"
+	"go.opentelemetry.io/otel/trace"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
 )
 
 type Server struct {
@@ -36,23 +40,10 @@ func New(cfg *Config) *Server {
 	mw := httpmiddleware.NewManager(logger)
 	handler = mw.LoggingAttrsMiddleware(mw.LoggingMiddleware(mw.RecoveryMiddleware(handler)))
 
-	// Метрики — снаружи всего: 500 после паники тоже попадает в счетчики. Health-проверки, как и в
-	// логах, не считаем: их частота задается балансировщиком, а не нагрузкой.
-	if cfg.MeterProvider != nil {
-		// Метка server — имя компонента (grpc-gateway, grpc-connect, …): иначе их запросы не различить
-		inner, server := handler, attribute.String("server", cfg.Name)
-		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if labeler, ok := otelhttp.LabelerFromContext(r.Context()); ok {
-				labeler.Add(server)
-			}
-			inner.ServeHTTP(w, r)
-		})
-		handler = otelhttp.NewHandler(handler, cfg.Name,
-			otelhttp.WithMeterProvider(cfg.MeterProvider),
-			otelhttp.WithFilter(func(r *http.Request) bool {
-				return r.URL.Path != "/healthz" && r.URL.Path != "/readyz"
-			}),
-		)
+	// Метрики и трейсы — снаружи всего: 500 после паники тоже попадает в счетчики и спан. Health-проверки,
+	// как и в логах, не считаем: их частота задается балансировщиком, а не нагрузкой.
+	if cfg.MeterProvider != nil || cfg.TracerProvider != nil {
+		handler = instrument(handler, cfg)
 	}
 
 	return &Server{
@@ -130,4 +121,27 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// instrument оборачивает хендлер otelhttp. Метка server — имя компонента (grpc-gateway, grpc-connect, …):
+// иначе их запросы не различить; имя спана — «<server> <метод>», путь — в атрибутах (в нем бывают id).
+func instrument(handler http.Handler, cfg *Config) http.Handler {
+	inner, server := handler, attribute.String("server", cfg.Name)
+	labeled := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if labeler, ok := otelhttp.LabelerFromContext(r.Context()); ok {
+			labeler.Add(server)
+		}
+		inner.ServeHTTP(w, r)
+	})
+
+	return otelhttp.NewHandler(labeled, cfg.Name,
+		otelhttp.WithMeterProvider(cmp.Or[metric.MeterProvider](cfg.MeterProvider, metricnoop.NewMeterProvider())),
+		otelhttp.WithTracerProvider(cmp.Or[trace.TracerProvider](cfg.TracerProvider, tracenoop.NewTracerProvider())),
+		otelhttp.WithSpanNameFormatter(func(operation string, r *http.Request) string {
+			return operation + " " + r.Method
+		}),
+		otelhttp.WithFilter(func(r *http.Request) bool {
+			return r.URL.Path != "/healthz" && r.URL.Path != "/readyz"
+		}),
+	)
 }

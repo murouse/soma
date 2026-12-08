@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/cors"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 )
 
@@ -32,6 +33,9 @@ type Config struct {
 	Logger *slog.Logger // nil — slog.Default()
 	// MeterProvider — метрики HTTP-запросов шлюза; nil — без них. Подставляет точка входа из soma.WithMetrics.
 	MeterProvider metric.MeterProvider
+	// TracerProvider — спаны HTTP-запросов и вызова gRPC-сервера (контекст трейса уходит в metadata);
+	// nil — без них. Подставляет точка входа из soma.WithTracing.
+	TracerProvider trace.TracerProvider
 }
 
 type httpHandlerConfig struct {

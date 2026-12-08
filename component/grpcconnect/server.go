@@ -23,6 +23,8 @@ import (
 	"connectrpc.com/vanguard"
 	"github.com/murouse/golgi/attr"
 	"github.com/murouse/soma/component/httpserver"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
@@ -88,6 +90,7 @@ func (s *Server) Prepare(ctx context.Context) error {
 		httpserver.WithLogger(s.cfg.Logger),
 		httpserver.WithShutdownTimeout(s.cfg.ShutdownTimeout),
 		httpserver.WithMeterProvider(s.cfg.MeterProvider),
+		httpserver.WithTracerProvider(s.cfg.TracerProvider),
 	)
 	if err != nil {
 		return fmt.Errorf("new http server: %w", err)
@@ -113,6 +116,14 @@ func (s *Server) upstreamTransport() connect.Transport {
 
 	s.transport = &http.Transport{Protocols: &protocols, TLSClientConfig: s.cfg.TLSConfig}
 	client := &http.Client{Transport: s.transport}
+	if s.cfg.TracerProvider != nil {
+		// Клиентский спан вызова и traceparent в заголовках: серверный спан RPC — дочерний к HTTP-запросу.
+		// Метрики клиента не пишем: тот же RPC уже посчитан на сервере.
+		client.Transport = otelhttp.NewTransport(s.transport,
+			otelhttp.WithTracerProvider(s.cfg.TracerProvider),
+			otelhttp.WithMeterProvider(metricnoop.NewMeterProvider()),
+		)
+	}
 
 	return serializedTransport{connecthttp.NewTransport(client, scheme+s.grpcTarget, connecthttp.WithGRPC())}
 }

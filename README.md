@@ -18,6 +18,7 @@
 - [gRPC-сервисы и gateway](#grpc-сервисы-и-gateway)
 - [Логирование](#логирование)
 - [Метрики](#метрики)
+- [Трейсы](#трейсы)
 - [Безопасность по умолчанию](#безопасность-по-умолчанию)
 - [Kubernetes](#kubernetes)
 - [Разработка](#разработка)
@@ -29,7 +30,7 @@
 * **Готовность к Kubernetes**: health-проверки, снятие с балансировки перед остановкой, ограниченное время остановки.
 * **Модульность**: gRPC-сервер, HTTP-шлюз (grpc-gateway), Connect-шлюз, HTTP-серверы, планировщик задач и pprof — каждый включается своей опцией.
 * **Безопасные значения по умолчанию**: CORS, reflection и swagger выключены, профайлер доступен только локально, у HTTP-серверов есть таймауты.
-* **Наблюдаемость из коробки**: логирование запросов, recovery от паник и валидация (protovalidate) для HTTP и gRPC, включая стримы; метрики OpenTelemetry в формате Prometheus одной опцией.
+* **Наблюдаемость из коробки**: логирование запросов, recovery от паник и валидация (protovalidate) для HTTP и gRPC, включая стримы; метрики (Prometheus) и трейсы (OTLP) OpenTelemetry — по одной опции.
 * **Type-safe**: Полная поддержка типизации благодаря Go.
 
 ## Установка
@@ -373,6 +374,7 @@ HTTP-серверы (в порядке `WithHTTPServer`). Prepare идет в э
 | `WithGRPCGateway(...grpcgateway.Option)` | выключен | HTTP-шлюз. Требует `WithGRPCServer`, иначе `ErrGatewayRequiresGRPCServer`. |
 | `WithGRPCConnect(...grpcconnect.Option)` | выключен | Connect-шлюз. Требует `WithGRPCServer`, иначе `ErrConnectRequiresGRPCServer`. |
 | `WithMetrics(...metrics.Option)` | выключены | Метрики OpenTelemetry на отдельном порту в формате Prometheus. Процесс метрик готовится первым и останавливается последним. См. [Метрики](#метрики). |
+| `WithTracing(...tracing.Option)` | выключены | Трейсы OpenTelemetry по OTLP/gRPC. Процесс трейсов останавливается последним. См. [Трейсы](#трейсы). |
 | `WithProfiler(...profiler.Option)` | выключен | Профайлер pprof. |
 | `WithHTTPServer(http.Handler, int, ...httpserver.Option)` | — | HTTP-сервер с хендлером и портом. Можно добавить несколько. |
 
@@ -476,6 +478,17 @@ HTTP-сервер шлюза использует значения по умол
 | `WithExporterOptions(...otelprom.Option)` | — | Опции экспортера Prometheus, например `otelprom.WithNamespace`. |
 | `WithLogger(*slog.Logger)` | наследуется | Логгер сервера метрик. |
 
+### Трейсы (`tracing`)
+
+| Опция | По умолчанию | Описание |
+|-------|--------------|----------|
+| `WithServiceName(string)` | `OTEL_SERVICE_NAME` или имя бинаря | `service.name` — имя сервиса в Jaeger. |
+| `WithResourceAttributes(...attribute.KeyValue)` | — | Атрибуты сервиса у всех спанов: контур (`deployment.environment.name`), версия. |
+| `WithSampleRatio(float64)` | 1 | Доля записываемых запросов; решение у корня наследуется. |
+| `WithExporterOptions(...otlptracegrpc.Option)` | `OTEL_EXPORTER_OTLP_ENDPOINT` или `localhost:4317`, TLS | Адрес коллектора (`WithEndpoint`), `WithInsecure` и т.п. |
+| `WithProviderOptions(...sdktrace.TracerProviderOption)` | — | Опции `TracerProvider` после встроенных: свой `WithSampler` заменит встроенный. |
+| `WithLogger(*slog.Logger)` | наследуется | Логгер. |
+
 ### Планировщик (`scheduler`)
 
 | Опция | По умолчанию | Описание |
@@ -575,6 +588,22 @@ type Service interface {
 - Метрики пишутся снаружи всех интерцепторов и middleware: коды recovery, авторизации и лимитов в них есть.
 - Health-проверки (`/healthz`, `/readyz`, `grpc.health.v1.Health`) не считаются.
 - Префикс ко всем именам — `metrics.WithExporterOptions(otelprom.WithNamespace("app"))`.
+
+## Трейсы
+
+`soma.WithTracing()` собирает `TracerProvider` OpenTelemetry с отправкой по OTLP/gRPC (Jaeger, Tempo,
+VictoriaTraces, Collector) и ставит глобальными его и пропагатор W3C (`traceparent`). Компоненты получают провайдер сами
+(свой — опцией `WithTracerProvider`), библиотеки берут глобальный: `otelpgx`, `redisotel`, `otelhttp.NewTransport` у
+HTTP-клиентов пишут спаны в трейс текущего запроса.
+
+- **Один запрос — один трейс** через шлюзы: спан HTTP-сервера шлюза (`grpc-connect POST`, `grpc-gateway GET`) →
+  клиентский спан вызова gRPC-сервера (контекст уходит в metadata/заголовки) → серверный спан RPC (`pkg.Service/Method`) →
+  спаны баз и внешних вызовов. Входящий `traceparent` продолжает трейс клиента.
+- **Сэмплинг:** доля `WithSampleRatio` у корня, потомки наследуют решение. Клиентские спаны без родителя (запросы
+  фоновых задач в базы, опросы outbox) не пишутся: иначе каждый — отдельный трейс из одного спана.
+- **Логи:** у записанного запроса в логах `request handled` (и во всех логах хендлера через `golgi`) — `trace_id`:
+  по нему запрос находится в Jaeger.
+- Health-проверки не трейсятся. Коллектор недоступен — сервис работает, спаны отбрасываются.
 
 ## Безопасность по умолчанию
 

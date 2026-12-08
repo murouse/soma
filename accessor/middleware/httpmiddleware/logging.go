@@ -57,7 +57,7 @@ func (m *Manager) LoggingAttrsMiddleware(next http.Handler) http.Handler {
 			attrs = append(attrs, slog.GroupAttrs(attrHeaderGroupKey, metaAttrs...))
 		}
 
-		ctx := golgi.WithAttrs(r.Context(), slog.GroupAttrs(attrHTTPGroupKey, attrs...))
+		ctx := golgi.WithAttrs(r.Context(), append(middleware.TraceAttrs(r.Context()), slog.GroupAttrs(attrHTTPGroupKey, attrs...))...)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

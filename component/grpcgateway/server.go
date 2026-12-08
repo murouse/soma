@@ -14,6 +14,8 @@ import (
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/murouse/golgi/attr"
 	"github.com/murouse/soma/component/httpserver"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
+	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -61,7 +63,16 @@ func (s *Server) Prepare(ctx context.Context) error {
 }
 
 func (s *Server) prepare(ctx context.Context) error {
-	dialOptions := append([]grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}, s.cfg.DialOptions...)
+	dialOptions := []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}
+	if s.cfg.TracerProvider != nil {
+		// Клиентский спан вызова и traceparent в metadata: серверный спан RPC — дочерний к HTTP-запросу.
+		// Метрики клиента не пишем: тот же RPC уже посчитан на сервере.
+		dialOptions = append(dialOptions, grpc.WithStatsHandler(otelgrpc.NewClientHandler(
+			otelgrpc.WithTracerProvider(s.cfg.TracerProvider),
+			otelgrpc.WithMeterProvider(metricnoop.NewMeterProvider()),
+		)))
+	}
+	dialOptions = append(dialOptions, s.cfg.DialOptions...)
 
 	var err error
 	s.conn, err = grpc.NewClient(s.grpcTarget, dialOptions...)
@@ -85,6 +96,7 @@ func (s *Server) prepare(ctx context.Context) error {
 		httpserver.WithLogger(s.cfg.Logger),
 		httpserver.WithShutdownTimeout(s.cfg.ShutdownTimeout),
 		httpserver.WithMeterProvider(s.cfg.MeterProvider),
+		httpserver.WithTracerProvider(s.cfg.TracerProvider),
 	)
 	if err != nil {
 		return fmt.Errorf("new http server: %w", err)

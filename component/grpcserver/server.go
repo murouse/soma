@@ -15,6 +15,10 @@ import (
 	"github.com/murouse/soma/accessor/middleware/grpcinterceptor"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc/filters"
+	"go.opentelemetry.io/otel/metric"
+	metricnoop "go.opentelemetry.io/otel/metric/noop"
+	"go.opentelemetry.io/otel/trace"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -89,12 +93,13 @@ func (s *Server) serverOptions() ([]grpc.ServerOption, error) {
 	interceptors := grpcinterceptor.NewManager(s.logger)
 
 	var options []grpc.ServerOption
-	if s.cfg.MeterProvider != nil {
+	if s.cfg.MeterProvider != nil || s.cfg.TracerProvider != nil {
 		// Stats handler видит RPC целиком, снаружи всех интерцепторов: коды recovery, авторизации и
-		// лимитов попадают в метрики. Запросы через grpc-gateway и Connect-шлюз приходят сюда же,
+		// лимитов попадают в метрики и спаны. Запросы через grpc-gateway и Connect-шлюз приходят сюда же,
 		// поэтому это единая точка учета RPC. Health-проверки не считаем.
 		options = append(options, grpc.StatsHandler(otelgrpc.NewServerHandler(
-			otelgrpc.WithMeterProvider(s.cfg.MeterProvider),
+			otelgrpc.WithMeterProvider(cmp.Or[metric.MeterProvider](s.cfg.MeterProvider, metricnoop.NewMeterProvider())),
+			otelgrpc.WithTracerProvider(cmp.Or[trace.TracerProvider](s.cfg.TracerProvider, tracenoop.NewTracerProvider())),
 			otelgrpc.WithFilter(filters.Not(filters.HealthCheck())),
 		)))
 	}

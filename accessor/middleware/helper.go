@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -11,6 +13,18 @@ const (
 
 	requestHandledMessage string = "request handled"
 )
+
+const attrTraceIDKey string = "trace_id"
+
+// TraceAttrs — trace_id текущего спана для логов запроса: по нему запрос находится в Jaeger.
+// Без трейсов (или не записанный сэмплером спан) — пусто.
+func TraceAttrs(ctx context.Context) []slog.Attr {
+	spanContext := trace.SpanContextFromContext(ctx)
+	if !spanContext.IsValid() || !spanContext.IsSampled() {
+		return nil
+	}
+	return []slog.Attr{slog.String(attrTraceIDKey, spanContext.TraceID().String())}
+}
 
 // ExtractMetaAttrs собирает только разрешенные заголовки из абстрактной мапы.
 // Подходит и для gRPC (metadata.MD), и для HTTP (http.Header).

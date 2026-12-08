@@ -22,7 +22,9 @@ import (
 	"github.com/murouse/soma/component/metrics"
 	"github.com/murouse/soma/component/profiler"
 	"github.com/murouse/soma/component/scheduler"
+	"github.com/murouse/soma/component/tracing"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -82,6 +84,18 @@ func NewEntrypoint(opts ...EntrypointOption) (*Entrypoint, error) {
 	logger := cmp.Or(cfg.logger, slog.Default())
 
 	var processes []Process
+
+	// Трейсы — первым процессом: Shutdown (LIFO) — последним, спаны остановки остальных тоже уйдут.
+	if cfg.tracing != nil {
+		tracingProvider, err := tracing.New(context.Background(), cfg.tracing)
+		if err != nil {
+			return nil, fmt.Errorf("tracing new: %w", err)
+		}
+		otel.SetTracerProvider(tracingProvider.TracerProvider())
+		otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
+		cfg.inheritTracerProvider(tracingProvider.TracerProvider())
+		processes = append(processes, tracingProvider)
+	}
 
 	// Метрики — первым процессом: Prepare до остальных, а Shutdown (LIFO) — последним,
 	// чтобы сборщик видел и остановку.
